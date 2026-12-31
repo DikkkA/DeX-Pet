@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=160,user-scalable=no">
+<style>
+html,body{margin:0;background:transparent;overflow:hidden;width:100vw;height:100vh}
+canvas{display:block}
+#b{position:fixed;top:4px;left:50%;transform:translateX(-50%);max-width:92%;padding:4px 10px;border-radius:12px;background:#fff;color:#332;font:12px sans-serif;text-align:center;display:none}
+</style>
+<script type="importmap">{"imports":{
+"three":"https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+"three/addons/":"https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/",
+"@pixiv/three-vrm":"https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3/lib/three-vrm.module.min.js"}}</script>
+</head><body><div id="b"></div>
+<script>
+var pose='sit',dir=1,timer;
+var side=0,sideAt=0;
+function setState(p,d){pose=p;dir=d}
+function look(x){side=x;sideAt=Date.now()}
+function say(t,ms){var b=document.getElementById('b');b.textContent=t;b.style.display='block';clearTimeout(timer);timer=setTimeout(function(){b.style.display='none'},ms||2500)}
+window.addEventListener('error',function(){say('Gagal memuat. Cek internet.',60000)},true);
+</script>
+<script type="module">
+import * as THREE from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {VRMLoaderPlugin,VRMUtils} from '@pixiv/three-vrm';
+
+const renderer=new THREE.WebGLRenderer({alpha:true,antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth,innerHeight);
+document.body.appendChild(renderer.domElement);
+const scene=new THREE.Scene();
+scene.add(new THREE.AmbientLight(0xffffff,1.4));
+const sun=new THREE.DirectionalLight(0xffffff,1.6);sun.position.set(1,2,3);scene.add(sun);
+const camera=new THREE.OrthographicCamera(-1,1,1,-1,0.1,50);
+const root=new THREE.Group();scene.add(root);
+let vrm,u=0.01,hips=1,flip=1;
+
+const loader=new GLTFLoader();
+loader.register(p=>new VRMLoaderPlugin(p));
+loader.load('model.vrm',g=>{
+  vrm=g.userData.vrm;
+  VRMUtils.rotateVRM0(vrm);
+  flip=vrm.meta.metaVersion==='0'?-1:1;
+  vrm.scene.traverse(o=>o.frustumCulled=false);
+  root.add(vrm.scene);
+  root.updateMatrixWorld(true);
+  const box=new THREE.Box3().setFromObject(vrm.scene);
+  const height=box.max.y-box.min.y;
+  u=height/164; // 1 satuan layar (sama dengan PetView.java)
+  hips=vrm.humanoid.getNormalizedBoneNode('hips').getWorldPosition(new THREE.Vector3()).y-box.min.y;
+  const half=80*u;
+  camera.left=-half;camera.right=half;camera.bottom=-16*u;camera.top=214*u;
+  camera.position.set(0,0,10);camera.updateProjectionMatrix();
+},undefined,()=>say('Model belum dipilih / rusak',60000));
+
+function rot(name,x,y,z){
+  const n=vrm.humanoid.getNormalizedBoneNode(name);
+  if(n)n.rotation.set(x*flip,y,z*flip);
+}
+const clock=new THREE.Clock();
+function frame(){
+  requestAnimationFrame(frame);
+  const dt=clock.getDelta(),t=clock.elapsedTime;
+  if(vrm){
+    const walk=pose==='walk',up=pose==='drag'||pose==='fall',sleep=pose==='sleep',pat=pose==='pat',dance=pose==='dance',wave=pose==='wave',sit=pose==='sit'||sleep||pat;
+    const s=Math.sin(t*(walk?8:2));
+    root.rotation.y+=((walk?dir*1.3:0)-root.rotation.y)*0.2;
+    root.position.y=sit?44*u-hips+0.04*164*u:0;
+    if(sit){
+      const k=sleep?0:s*0.25;
+      rot('leftUpperLeg',-1.45,0,0.06);rot('rightUpperLeg',-1.45,0,-0.06);
+      rot('leftLowerLeg',1.45+k,0,0);rot('rightLowerLeg',1.45-k,0,0);
+    }else{
+      const a=walk?s*0.5:0;
+      rot('leftUpperLeg',a,0,0);rot('rightUpperLeg',-a,0,0);
+      rot('leftLowerLeg',walk?Math.max(0,s)*0.6:0.2,0,0);rot('rightLowerLeg',walk?Math.max(0,-s)*0.6:0.2,0,0);
+    }
+    const arm=up?0.5:-1.2,sw=walk?s*0.4:0;
+    rot('leftUpperArm',sw,0,arm);rot('rightUpperArm',-sw,0,-arm);
+    rot('leftLowerArm',0,sit?-0.4:-0.1,0);rot('rightLowerArm',0,sit?0.4:0.1,0);
+    if(wave)rot('rightUpperArm',0,0,-1.1),rot('rightLowerArm',0,0,-0.8+Math.sin(t*9)*0.5);
+    if(dance){
+      const b=Math.sin(t*6);
+      rot('leftUpperArm',0,0,0.3+b*0.8);rot('rightUpperArm',0,0,-0.3+b*0.8);
+      root.position.y=Math.abs(b)*6*u;root.rotation.y=Math.sin(t*3)*0.6;
+    }
+    rot('spine',Math.sin(t*1.6)*0.02,0,0);
+    const seen=Date.now()-sideAt<1500;
+    rot('head',sleep?0.35:pat?0.25:0,walk?0:seen?side*0.6:Math.sin(t*0.5)*0.2,sleep?0.2:pat?Math.sin(t*6)*0.18:Math.sin(t*0.7)*0.06);
+    const e=vrm.expressionManager;
+    if(e){
+      e.setValue('blink',sleep||t%3.5<0.12?1:0);
+      e.setValue('happy',document.getElementById('b').style.display==='block'&&!sleep?0.7:0);
+    }
+    vrm.update(dt);
+  }
+  renderer.render(scene,camera);
+}
+frame();
+</script></body></html>
