@@ -5,6 +5,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - run: |
+          if [ -f DeXPet-3D.zip ]; then unzip -o DeXPet-3D.zip; fi
+          if [ -d DeXPet ]; then cp -r DeXPet/. .; fi
+          if [ ! -f app/src/main/assets/pet.html ]; then
+            echo "::error::DeXPet-3D.zip belum diunggah"
+            exit 1
+          fi
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
